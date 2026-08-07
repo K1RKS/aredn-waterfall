@@ -23,7 +23,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]  # repo root (standalone package)
+ROOT = Path(__file__).resolve().parents[1]  # repo root (standalone package)
 SUPPORTED = ROOT / "SUPPORTED_DEVICES.md"
 REPORTS = ROOT / "reports"
 PKG_BUILD = ROOT / "build.sh"
