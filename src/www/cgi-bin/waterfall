@@ -1,0 +1,110 @@
+#!/usr/bin/ucode
+/*
+ * Waterfall CGI — text + JSON API.
+ * JSON (admin cookie required): action=start|stop|status|cache
+ * Text (legacy): action=status|capture  — status is read-only; capture disrupts RF briefly
+ */
+
+import * as wf from "waterfall";
+
+const q = getenv("QUERY_STRING") || "";
+const mAction = match(q, /action=([a-zA-Z0-9_-]+)/);
+const action = mAction ? mAction[1] : "status";
+const mIface = match(q, /iface=([a-zA-Z0-9]+)/);
+const iface = mIface ? mIface[1] : null;
+const mDur = match(q, /duration=([0-9]+)/);
+const duration = mDur ? int(mDur[1]) : 30;
+const mCh = match(q, /channel=([a-zA-Z0-9_-]+)/);
+const channel = mCh ? mCh[1] : null;
+const mBw = match(q, /bandwidth=([a-zA-Z0-9_-]+)/);
+const bandwidth = mBw ? mBw[1] : null;
+const mFft = match(q, /allow_fft=([01])/);
+const allowFft = mFft && mFft[1] === "1";
+const mAmp = match(q, /amplify_survey=([01])/);
+const amplifySurvey = !(mAmp && mAmp[1] === "0");
+const mSlot = match(q, /slot=([0-3])/);
+const cacheSlot = mSlot ? int(mSlot[1]) : 0;
+const mFmt = match(q, /format=([a-zA-Z0-9]+)/);
+const wantJson = (mFmt && mFmt[1] === "json") ||
+    action === "start" || action === "stop" || action === "cache" ||
+    action === "clear_cache" ||
+    action === "session_status" || match(q, /json=1/);
+
+function jsonOut(obj, code)
+{
+    print(`Status: ${code || 200} OK\r\n`);
+    print("Content-type: application/json\r\n");
+    print("Cache-Control: no-store\r\n");
+    print("Access-Control-Allow-Origin: *\r\n");
+    print("\r\n");
+    print(sprintf("%J", obj));
+}
+
+function htmlOut(text)
+{
+    print("Content-type: text/html\r\n");
+    print("Cache-Control: no-store\r\n");
+    print("Access-Control-Allow-Origin: *\r\n");
+    print("\r\n");
+    print("<html><head><title>Waterfall</title></head><body><pre>");
+    print(text);
+    print("</pre></body></html>\n");
+}
+
+const admin = wf.isAdminRequest();
+
+if (wantJson) {
+    if (action === "start" || action === "stop" || action === "clear_cache") {
+        if (!admin) {
+            jsonOut({ ok: false, error: "Admin authentication required" }, 401);
+            exit(0);
+        }
+    }
+    /* status/cache also admin-only per plan */
+    if (!admin && (action === "status" || action === "session_status" || action === "cache" || action === "probe")) {
+        jsonOut({ ok: false, error: "Admin authentication required" }, 401);
+        exit(0);
+    }
+
+    if (action === "start") {
+        jsonOut(wf.startSessionAsync(iface, duration, channel, bandwidth, allowFft, amplifySurvey));
+    }
+    else if (action === "stop") {
+        jsonOut(wf.stopSession());
+    }
+    else if (action === "clear_cache") {
+        jsonOut(wf.clearAllCaches());
+    }
+    else if (action === "cache") {
+        jsonOut(wf.readCache(iface, cacheSlot));
+    }
+    else if (action === "status" || action === "session_status" || action === "probe") {
+        jsonOut(wf.sessionStatus(iface));
+    }
+    else if (action === "capture") {
+        if (!admin) {
+            jsonOut({ ok: false, error: "Admin authentication required" }, 401);
+            exit(0);
+        }
+        jsonOut(wf.captureSpectral(iface, allowFft));
+    }
+    else {
+        jsonOut({ ok: false, error: "Unknown action", version: wf.packageVersion() }, 400);
+    }
+    exit(0);
+}
+
+/* Text HTML responses */
+if (action === "capture") {
+    if (!admin) {
+        htmlOut("Admin authentication required\n");
+        exit(0);
+    }
+    htmlOut(wf.formatCaptureReport(wf.captureSpectral(iface, allowFft)));
+}
+else if (action === "status" || action === "probe") {
+    htmlOut(wf.formatProbeReport(wf.probeCapability(iface)));
+}
+else {
+    htmlOut(`waterfall ${wf.packageVersion()}\nUnknown action.\n`);
+}
